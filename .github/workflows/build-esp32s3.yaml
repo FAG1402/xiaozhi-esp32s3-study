@@ -17,22 +17,24 @@ jobs:
       - name: Configure & Build Firmware
         run: |
           . "$IDF_PATH/export.sh"
+          python3 -m pip install --upgrade idf-component-manager
 
           cat << 'EOF' >> sdkconfig.defaults.esp32s3
 
-          CONFIG_LANGUAGE_ID_ID=y
           CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
           EOF
 
-          python3 -c '
+          python3 - << 'EOF'
           import json
           path = "main/boards/bread-compact-wifi/config.json"
           with open(path, "r") as f:
               data = json.load(f)
-          data["builds"] = [b for b in data["builds"] if b["name"] == "bread-compact-wifi"]
+          target_builds = [b for b in data["builds"] if b["name"] == "bread-compact-wifi"]
+          target_builds[0].setdefault("sdkconfig_append", []).append("CONFIG_LANGUAGE_ID_ID=y")
+          data["builds"] = target_builds
           with open(path, "w") as f:
               json.dump(data, f, indent=4)
-          '
+          EOF
 
           python3 scripts/release.py bread-compact-wifi
 
