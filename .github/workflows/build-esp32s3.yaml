@@ -14,21 +14,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure Board & Language
+      - name: Configure Board, Memory & Language
         run: |
-          idf.py set-target esp32s3
-          cat << 'EOF' >> sdkconfig
+          cat << 'EOF' >> sdkconfig.defaults.esp32s3
           CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI=y
           CONFIG_OLED_SSD1306_128X32=y
           CONFIG_LANGUAGE_ID_ID=y
+          CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
           EOF
+          idf.py set-target esp32s3
           idf.py reconfigure
 
       - name: Build & Merge Binary
         run: |
           idf.py build
-          cd build
-          esptool.py --chip esp32s3 merge_bin -o xiaozhi-merged.bin @flash_args
+          esptool.py --chip esp32s3 merge_bin -o build/xiaozhi-merged.bin @build/flash_args
 
       - name: Upload Merged .bin
         uses: actions/upload-artifact@v4
