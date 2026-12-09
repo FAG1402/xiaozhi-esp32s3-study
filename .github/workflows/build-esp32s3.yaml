@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: espressif/idf:v5.4
+      image: espressif/idf:release-v6.1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,7 +17,6 @@ jobs:
       - name: Configure & Build Firmware
         run: |
           . "$IDF_PATH/export.sh"
-          python3 -m pip install --upgrade idf-component-manager
 
           cat << 'EOF' >> sdkconfig.defaults.esp32s3
 
@@ -30,7 +29,7 @@ jobs:
           with open(path, "r") as f:
               data = json.load(f)
           target_builds = [b for b in data["builds"] if b["name"] == "bread-compact-wifi"]
-          target_builds[0].setdefault("sdkconfig_append", []).append("CONFIG_LANGUAGE_ID_ID=y")
+          target_builds[0]["language"] = "id-ID"
           data["builds"] = target_builds
           with open(path, "w") as f:
               json.dump(data, f, indent=4)
@@ -38,9 +37,9 @@ jobs:
 
           python3 scripts/release.py bread-compact-wifi
 
-          if [ -f build/flash_args ]; then
+          if [ -f build/flash_args ] && [ ! -f build/merged-binary.bin ]; then
             cd build
-            esptool.py --chip esp32s3 merge_bin -o xiaozhi-merged.bin @flash_args
+            esptool.py --chip esp32s3 merge_bin -o merged-binary.bin @flash_args
           fi
 
       - name: Upload Firmware Artifact
@@ -48,6 +47,6 @@ jobs:
         with:
           name: xiaozhi-esp32s3-firmware
           path: |
-            build/xiaozhi-merged.bin
-            releases/*
+            build/merged-binary.bin
+            releases/*.zip
           if-no-files-found: warn
