@@ -26,7 +26,6 @@
 
 namespace WebBridge {
 
-// URL Backend Vercel (sudah termasuk /api, tanpa garis miring di akhir)
 static const char* API_BASE = "https://studywithxiaozhi.vercel.app/api";
 static const char* DEVICE_ID = "esp32-s3-01";
 static const char* WB_TAG = "WebBridge";
@@ -170,8 +169,7 @@ inline std::string HttpPostJson(const char* endpoint, cJSON* root) {
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_POST;
-    cfg.timeout_ms = 8000;
-    cfg.keep_alive_enable = true;
+    cfg.timeout_ms = 15000;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
         if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data) {
@@ -261,7 +259,6 @@ inline void ProcessPendingPromptFromJson(cJSON* json) {
     ApplySessionFromJson(pending);
     ESP_LOGI(WB_TAG, "Prompt Web masuk [%s]: %s", req_id.c_str(), user_text.c_str());
 
-    // Jika perangkat masih menunggu aktivasi OTP, langsung kirim kode OTP 6 digit ke web
     if (!cached_otp.empty()) {
         std::string otp_reply = "Kode OTP Aktivasi Xiaozhi: " + cached_otp;
         if (!cached_msg.empty()) {
@@ -355,13 +352,11 @@ inline void EnsureWorkerStarted() {
     if (GetQueue() == nullptr) {
         GetQueue() = xQueueCreate(16, sizeof(WorkItem*));
         if (GetQueue() != nullptr) {
-            // Stack 10240 byte agar TLS handshake & payload jawaban panjang ke Vercel stabil
             xTaskCreate(WorkerTask, "web_bridge", 10240, nullptr, 3, nullptr);
         }
     }
 }
 
-// 1. Dipanggil di ActivationTask() saat Wi-Fi terhubung
 inline void SyncConfig() {
     EnsureWorkerStarted();
     std::string url = std::string(API_BASE) + "/config?device_id=" + DEVICE_ID;
@@ -369,8 +364,7 @@ inline void SyncConfig() {
 
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
-    cfg.timeout_ms = 8000;
-    cfg.keep_alive_enable = true;
+    cfg.timeout_ms = 15000;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
         if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data) {
@@ -407,17 +401,15 @@ inline void SyncConfig() {
     }
 }
 
-// 2. Dipanggil di Application::Run() setiap 2 detik untuk polling prompt web & status
 inline void SendHeartbeat() {
     bool expected = false;
     if (!HeartbeatInFlight().compare_exchange_strong(expected, true)) {
-        return;  // Skip jika request heartbeat sebelumnya masih berjalan
+        return;
     }
     auto* item = new WorkItem{JobType::kHeartbeat, "", "", ""};
     EnqueueJob(item, false);
 }
 
-// 3. Dipanggil saat kode OTP 6 digit muncul di ShowActivationCode()
 inline void OnActivationCode(const std::string& code, const std::string& message) {
     if (code.empty()) return;
     std::string req_id;
@@ -443,7 +435,6 @@ inline void OnActivationCode(const std::string& code, const std::string& message
     ReplyDirectToWeb(req_id, "[AKTIVASI PERANGKAT] Kode OTP 6 Digit", otp_text);
 }
 
-// 4. Dipanggil saat aktivasi selesai agar cache OTP dibersihkan
 inline void ClearActivationCode() {
     std::lock_guard<std::mutex> lock(GetTurnMutex());
     CachedOtpCode().clear();
@@ -451,7 +442,6 @@ inline void ClearActivationCode() {
     LastReportedOtp().clear();
 }
 
-// 5. Dipanggil saat STT mendeteksi ucapan siswa
 inline void OnUserSpeech(const char* text) {
     if (!text || text[0] == '\0') return;
     std::lock_guard<std::mutex> lock(GetTurnMutex());
@@ -459,7 +449,6 @@ inline void OnUserSpeech(const char* text) {
     PendingAiText().clear();
 }
 
-// 6. Dipanggil saat TTS memulai setiap kalimat jawaban AI
 inline void OnAiResponse(const char* text) {
     if (!text || text[0] == '\0') return;
     std::lock_guard<std::mutex> lock(GetTurnMutex());
@@ -469,7 +458,6 @@ inline void OnAiResponse(const char* text) {
     PendingAiText() += text;
 }
 
-// 7. Dipanggil saat TTS selesai berbicara untuk mengirim satu paket diskusi ke Logbook & Web
 inline void FlushConversationTurn() {
     std::string req_id, u, a;
     {
@@ -487,7 +475,6 @@ inline void FlushConversationTurn() {
     EnqueueJob(item, !item->req_id.empty());
 }
 
-// 8. Jika permintaan dari web gagal dikirim karena protokol belum tersambung
 inline void FailActiveWebRequest(const std::string& reason) {
     std::string req_id, u;
     {

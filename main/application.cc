@@ -188,11 +188,6 @@ void Application::Initialize() {
     
     WebBridge::SetWebPromptHandler([this](const std::string& prompt_text) {
         Schedule([this, prompt_text]() {
-            auto display = Board::GetInstance().GetDisplay();
-            if (display != nullptr) {
-                display->SetChatMessage("user", prompt_text.c_str());
-            }
-
             if (!protocol_) {
                 WebBridge::FailActiveWebRequest(
                     "ESP32-S3 sedang menginisialisasi koneksi Xiaozhi. Coba kirim ulang sebentar lagi.");
@@ -211,11 +206,17 @@ void Application::Initialize() {
                 audio_service_.EnableVoiceProcessing(false);
                 while (audio_service_.PopPacketFromSendQueue()) {
                 }
+                protocol_->SendStopListening();
             }
 
             SetDeviceState(kDeviceStateConnecting);
             auto& board = Board::GetInstance();
             board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+
+            auto display = board.GetDisplay();
+            if (display != nullptr) {
+                display->SetChatMessage("user", prompt_text.c_str());
+            }
 
             if (!protocol_->IsAudioChannelOpened()) {
                 if (!protocol_->OpenAudioChannel()) {
