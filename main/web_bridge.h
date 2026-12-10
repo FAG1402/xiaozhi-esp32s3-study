@@ -170,7 +170,8 @@ inline std::string HttpPostJson(const char* endpoint, cJSON* root) {
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_POST;
-    cfg.timeout_ms = 3500;
+    cfg.timeout_ms = 8000;
+    cfg.keep_alive_enable = true;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
         if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data) {
@@ -187,6 +188,11 @@ inline std::string HttpPostJson(const char* endpoint, cJSON* root) {
         esp_err_t err = esp_http_client_perform(client);
         if (err != ESP_OK) {
             ESP_LOGW(WB_TAG, "POST %s gagal: %s", endpoint, esp_err_to_name(err));
+        } else {
+            int status = esp_http_client_get_status_code(client);
+            if (status != 200) {
+                ESP_LOGW(WB_TAG, "POST %s HTTP %d: %s", endpoint, status, resp.c_str());
+            }
         }
         esp_http_client_cleanup(client);
     }
@@ -198,10 +204,14 @@ inline std::string HttpPostJson(const char* endpoint, cJSON* root) {
 
 inline void EnsureWorkerStarted();
 
-inline void EnqueueJob(WorkItem* item) {
+inline void EnqueueJob(WorkItem* item, bool high_priority = false) {
     EnsureWorkerStarted();
     QueueHandle_t q = GetQueue();
-    if (q == nullptr || xQueueSend(q, &item, 0) != pdTRUE) {
+    BaseType_t sent = pdFALSE;
+    if (q != nullptr) {
+        sent = high_priority ? xQueueSendToFront(q, &item, 0) : xQueueSend(q, &item, 0);
+    }
+    if (sent != pdTRUE) {
         if (item->type == JobType::kHeartbeat) {
             HeartbeatInFlight().store(false);
         }
@@ -212,7 +222,7 @@ inline void EnqueueJob(WorkItem* item) {
 inline void ReplyDirectToWeb(const std::string& req_id, const std::string& user_text,
                              const std::string& ai_text) {
     auto* item = new WorkItem{JobType::kLogTurn, req_id, user_text, ai_text};
-    EnqueueJob(item);
+    EnqueueJob(item, !req_id.empty());
 }
 
 inline void ProcessPendingPromptFromJson(cJSON* json) {
@@ -330,6 +340,9 @@ inline void WorkerTask(void* arg) {
                 cJSON_AddStringToObject(root, "user_text", item->user_text.c_str());
                 cJSON_AddStringToObject(root, "ai_text", item->ai_text.c_str());
 
+                ESP_LOGI(WB_TAG, "Mengirim log percakapan ke Web (req_id=%s, len=%u)...",
+                         item->req_id.empty() ? "none" : item->req_id.c_str(),
+                         (unsigned)item->ai_text.size());
                 HttpPostJson("/log", root);
             }
             delete item;
@@ -342,7 +355,8 @@ inline void EnsureWorkerStarted() {
     if (GetQueue() == nullptr) {
         GetQueue() = xQueueCreate(16, sizeof(WorkItem*));
         if (GetQueue() != nullptr) {
-            xTaskCreate(WorkerTask, "web_bridge", 6144, nullptr, 1, nullptr);
+            // Stack 10240 byte agar TLS handshake & payload jawaban panjang ke Vercel stabil
+            xTaskCreate(WorkerTask, "web_bridge", 10240, nullptr, 3, nullptr);
         }
     }
 }
@@ -355,7 +369,8 @@ inline void SyncConfig() {
 
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
-    cfg.timeout_ms = 4000;
+    cfg.timeout_ms = 8000;
+    cfg.keep_alive_enable = true;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
         if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data) {
@@ -399,7 +414,7 @@ inline void SendHeartbeat() {
         return;  // Skip jika request heartbeat sebelumnya masih berjalan
     }
     auto* item = new WorkItem{JobType::kHeartbeat, "", "", ""};
-    EnqueueJob(item);
+    EnqueueJob(item, false);
 }
 
 // 3. Dipanggil saat kode OTP 6 digit muncul di ShowActivationCode()
@@ -469,7 +484,7 @@ inline void FlushConversationTurn() {
     if (u.empty() && a.empty()) return;
 
     auto* item = new WorkItem{JobType::kLogTurn, std::move(req_id), std::move(u), std::move(a)};
-    EnqueueJob(item);
+    EnqueueJob(item, !item->req_id.empty());
 }
 
 // 8. Jika permintaan dari web gagal dikirim karena protokol belum tersambung

@@ -207,11 +207,17 @@ void Application::Initialize() {
             if (state == kDeviceStateSpeaking) {
                 AbortSpeaking(kAbortReasonNone);
             }
+            if (state == kDeviceStateListening) {
+                audio_service_.EnableVoiceProcessing(false);
+                while (audio_service_.PopPacketFromSendQueue()) {
+                }
+            }
+
+            SetDeviceState(kDeviceStateConnecting);
+            auto& board = Board::GetInstance();
+            board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
 
             if (!protocol_->IsAudioChannelOpened()) {
-                SetDeviceState(kDeviceStateConnecting);
-                auto& board = Board::GetInstance();
-                board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
                 if (!protocol_->OpenAudioChannel()) {
                     SetDeviceState(kDeviceStateIdle);
                     WebBridge::FailActiveWebRequest(
@@ -220,9 +226,8 @@ void Application::Initialize() {
                 }
             }
 
-            // Kirim teks pertanyaan dari web langsung ke server Xiaozhi
+            // Kirim teks pertanyaan dari web langsung ke server Xiaozhi tanpa memicu mic
             protocol_->SendWakeWordDetected(prompt_text);
-            SetDeviceState(kDeviceStateListening);
         });
     });
 
@@ -712,7 +717,9 @@ void Application::InitializeProtocol() {
                     SetDeviceState(kDeviceStateSpeaking);
                 });
             } else if (strcmp(state->valuestring, "stop") == 0) {
-                WebBridge::FlushConversationTurn();
+                if (!aborted_) {
+                    WebBridge::FlushConversationTurn();
+                }
                 Schedule([this]() {
                     if (GetDeviceState() == kDeviceStateSpeaking) {
                         if (listening_mode_ == kListeningModeManualStop) {
